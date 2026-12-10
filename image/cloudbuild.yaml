@@ -166,45 +166,35 @@ steps:
           "s|systemd.mask=usr-share-oem.mount||g"
           "s|dm-m2d|dm-mod|g"
           "s|,oemroot|;oemroot|g"
+          "s|cros_efi|cros_efi module_blacklist=mlx5_core,idpf,nvidia,nvidia_uvm,nvidia_modeset,nvidia_drm,virtio_crypto,iTCO_wdt,lpc_sch,pcips2|g"
+          "s|cros_efi|cros_efi initcall_blacklist=nvme_init,nvme_core_init|g"
+          "s|cros_efi|cros_efi systemd.mask=gcr-wait-online.service|g"
         )
 
         DEBUG_COMMANDS=(
-          "s|cros_efi|cros_efi systemd.mask=konlet-startup.service|g"
-          "s|cros_efi|cros_efi systemd.mask=update-engine.service|g"
           "s|cros_efi|cros_efi confidential-space.hardened=false|g"
-          "s|cros_efi|cros_efi systemd.mask=gcr-wait-online.service|g"
           "s|cros_efi|cros_efi systemd.mask=systemd-networkd-wait-online.service|g"
-          "s|cros_efi|cros_efi systemd.mask=cloud-config.service|g"
-          "s|cros_efi|cros_efi systemd.mask=cloud-final.service|g"
           "s|cros_efi|cros_efi systemd.mask=get-cloud-api-domains.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-guest-agent-manager.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-guest-compat-manager.service|g"
         )
 
         HARDENED_COMMANDS=(
-          "s|cros_efi|cros_efi systemd.wants=basic.target|g"
           "s|cros_efi|cros_efi systemd.wants=systemd-resolved.service|g"
-          "s|cros_efi|cros_efi systemd.mask=gcr-wait-online.service|g"
           "s|cros_efi|cros_efi systemd.mask=systemd-networkd-wait-online.service|g"
-          "s|cros_efi|cros_efi systemd.mask=cloud-config.service|g"
-          "s|cros_efi|cros_efi systemd.mask=cloud-final.service|g"
           "s|cros_efi|cros_efi systemd.mask=get-cloud-api-domains.service|g"
-          "s|cros_efi|cros_efi systemd.mask=google-guest-agent-manager.service|g"
-          "s|cros_efi|cros_efi systemd.mask=google-guest-compat-manager.service|g"
           "s|cros_efi|cros_efi systemd.mask=var-lib-docker.mount|g"
           "s|cros_efi|cros_efi systemd.mask=docker.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-osconfig-init.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-osconfig-agent.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-startup-scripts.service|g"
           "s|cros_efi|cros_efi systemd.mask=google-shutdown-scripts.service|g"
-          # "s|cros_efi|cros_efi systemd.mask=konlet-startup.service|g"
           "s|cros_efi|cros_efi systemd.mask=crash-reporter.service|g"
           "s|cros_efi|cros_efi systemd.mask=device_policy_manager.service|g"
-          # "s|cros_efi|cros_efi systemd.mask=docker-events-collector-fluent-bit.service|g"
           "s|cros_efi|cros_efi systemd.mask=sshd.service|g"
           "s|cros_efi|cros_efi systemd.mask=var-lib-toolbox.mount|g"
-          "s|cros_efi|cros_efi systemd.mask=update-engine.service|g"
           "s|cros_efi|cros_efi confidential-space.hardened=true|g"
+          "s|console=ttyS0,115200||g"
         )
 
         CMD=(
