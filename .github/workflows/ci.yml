@@ -232,7 +232,7 @@ jobs:
         run: cargo check --manifest-path key_protection_service/key_custody_core/fuzz/Cargo.toml
 
       - name: Rust Format Check
-        run: cargo +nightly fmt --all -- --check
+        run: cargo +nightly fmt --all -- --config-path .rustfmt.toml --check
 
       - name: Rust Clippy
         run: cargo clippy --workspace --exclude bssl-crypto --exclude bssl-sys --no-deps -- -D warnings
