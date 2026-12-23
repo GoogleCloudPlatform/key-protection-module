@@ -30,6 +30,8 @@ const (
 	KemAlgorithm_KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256 KemAlgorithm = 1
 	// Hybrid ML-KEM-768 + X25519 (X-Wing, draft-irtf-cfrg-concrete-hybrid-kems):
 	// Npk = 1216 B, Nenc = 1120 B, Nsecret = 32 B.
+	// Experimental: under development and not yet enabled by default; requests
+	// using this algorithm will be rejected.
 	KemAlgorithm_KEM_ALGORITHM_MLKEM768_X25519 KemAlgorithm = 2
 )
 

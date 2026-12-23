@@ -50,6 +50,8 @@ pub enum KemAlgorithm {
     DhkemX25519HkdfSha256 = 1,
     /// Hybrid ML-KEM-768 + X25519 (X-Wing, draft-irtf-cfrg-concrete-hybrid-kems):
     /// Npk = 1216 B, Nenc = 1120 B, Nsecret = 32 B.
+    /// Experimental: under development and not yet enabled by default; requests
+    /// using this algorithm will be rejected.
     Mlkem768X25519 = 2,
 }
 impl KemAlgorithm {
