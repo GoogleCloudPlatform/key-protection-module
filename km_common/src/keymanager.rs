@@ -46,7 +46,11 @@ pub struct SupportedAlgorithm {
 #[repr(i32)]
 pub enum KemAlgorithm {
     Unspecified = 0,
+    /// DHKEM(X25519, HKDF-SHA256) (RFC 9180): Npk = 32 B, Nenc = 32 B, Nsecret = 32 B.
     DhkemX25519HkdfSha256 = 1,
+    /// Hybrid ML-KEM-768 + X25519 (X-Wing, draft-irtf-cfrg-concrete-hybrid-kems):
+    /// Npk = 1216 B, Nenc = 1120 B, Nsecret = 32 B.
+    Mlkem768X25519 = 2,
 }
 impl KemAlgorithm {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -57,6 +61,7 @@ impl KemAlgorithm {
         match self {
             Self::Unspecified => "KEM_ALGORITHM_UNSPECIFIED",
             Self::DhkemX25519HkdfSha256 => "KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256",
+            Self::Mlkem768X25519 => "KEM_ALGORITHM_MLKEM768_X25519",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -64,6 +69,7 @@ impl KemAlgorithm {
         match value {
             "KEM_ALGORITHM_UNSPECIFIED" => Some(Self::Unspecified),
             "KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256" => Some(Self::DhkemX25519HkdfSha256),
+            "KEM_ALGORITHM_MLKEM768_X25519" => Some(Self::Mlkem768X25519),
             _ => None,
         }
     }
