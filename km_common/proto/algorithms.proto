@@ -7,7 +7,13 @@ option go_package = "github.com/GoogleCloudPlatform/key-protection-module/km_com
 // Key Encapsulation Mechanism (KEM)
 enum KemAlgorithm {
   KEM_ALGORITHM_UNSPECIFIED = 0;
+  // DHKEM(X25519, HKDF-SHA256) (RFC 9180): Npk = 32 B, Nenc = 32 B, Nsecret = 32 B.
   KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256 = 1;
+  // Hybrid ML-KEM-768 + X25519 (X-Wing, draft-irtf-cfrg-concrete-hybrid-kems):
+  // Npk = 1216 B, Nenc = 1120 B, Nsecret = 32 B.
+  // Experimental: under development and not yet enabled by default; requests
+  // using this algorithm will be rejected.
+  KEM_ALGORITHM_MLKEM768_X25519 = 2;
 }
 
 // Key Derivation Function (KDF)

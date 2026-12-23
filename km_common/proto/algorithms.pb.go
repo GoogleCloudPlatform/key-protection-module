@@ -25,8 +25,14 @@ const (
 type KemAlgorithm int32
 
 const (
-	KemAlgorithm_KEM_ALGORITHM_UNSPECIFIED              KemAlgorithm = 0
+	KemAlgorithm_KEM_ALGORITHM_UNSPECIFIED KemAlgorithm = 0
+	// DHKEM(X25519, HKDF-SHA256) (RFC 9180): Npk = 32 B, Nenc = 32 B, Nsecret = 32 B.
 	KemAlgorithm_KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256 KemAlgorithm = 1
+	// Hybrid ML-KEM-768 + X25519 (X-Wing, draft-irtf-cfrg-concrete-hybrid-kems):
+	// Npk = 1216 B, Nenc = 1120 B, Nsecret = 32 B.
+	// Experimental: under development and not yet enabled by default; requests
+	// using this algorithm will be rejected.
+	KemAlgorithm_KEM_ALGORITHM_MLKEM768_X25519 KemAlgorithm = 2
 )
 
 // Enum value maps for KemAlgorithm.
@@ -34,10 +40,12 @@ var (
 	KemAlgorithm_name = map[int32]string{
 		0: "KEM_ALGORITHM_UNSPECIFIED",
 		1: "KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256",
+		2: "KEM_ALGORITHM_MLKEM768_X25519",
 	}
 	KemAlgorithm_value = map[string]int32{
 		"KEM_ALGORITHM_UNSPECIFIED":              0,
 		"KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256": 1,
+		"KEM_ALGORITHM_MLKEM768_X25519":          2,
 	}
 )
 
@@ -409,10 +417,11 @@ const file_km_common_proto_algorithms_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x123\n" +
 	"\x06params\x18\x02 \x01(\v2\x1b.keymanager.AlgorithmParamsR\x06params\"P\n" +
 	"\x12SupportedAlgorithm\x12:\n" +
-	"\talgorithm\x18\x01 \x01(\v2\x1c.keymanager.AlgorithmDetailsR\talgorithm*Y\n" +
+	"\talgorithm\x18\x01 \x01(\v2\x1c.keymanager.AlgorithmDetailsR\talgorithm*|\n" +
 	"\fKemAlgorithm\x12\x1d\n" +
 	"\x19KEM_ALGORITHM_UNSPECIFIED\x10\x00\x12*\n" +
-	"&KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256\x10\x01*L\n" +
+	"&KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256\x10\x01\x12!\n" +
+	"\x1dKEM_ALGORITHM_MLKEM768_X25519\x10\x02*L\n" +
 	"\fKdfAlgorithm\x12\x1d\n" +
 	"\x19KDF_ALGORITHM_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19KDF_ALGORITHM_HKDF_SHA256\x10\x01*O\n" +
