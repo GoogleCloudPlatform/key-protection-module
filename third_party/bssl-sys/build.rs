@@ -65,6 +65,7 @@ const OSSL_CONF_DEFINES: &[&str] = &[
     "OPENSSL_NO_SSL3_METHOD",
     "OPENSSL_NO_STATIC_ENGINE",
     "OPENSSL_NO_STORE",
+    "OPENSSL_NO_UI_CONSOLE",
     "OPENSSL_NO_WHIRLPOOL",
 ];
 
@@ -172,49 +173,15 @@ fn main() {
     // The `bssl_sys` target generates `wrapper_{target}.rs` in `rust/bssl-sys` inside build dir.
     let bssl_sys_build_dir = build_dir.join("rust/bssl-sys");
     let bindgen_source_file = bssl_sys_build_dir.join(format!("wrapper_{}.rs", target));
-
-    // We also need the prefix header from source
-    let prefix_inc_source_file =
-        bssl_source_dir.join("rust/bssl-sys/boringssl_prefix_symbols_bindgen.rs.in");
-
     let bindgen_out_file = Path::new(&out_dir).join("bindgen.rs");
 
-    let bindgen_source = std::fs::read_to_string(&bindgen_source_file).unwrap_or_else(|_| {
+    std::fs::copy(&bindgen_source_file, &bindgen_out_file).unwrap_or_else(|_| {
         panic!(
-            "Could not read bindings from '{}'. Did the build fail?",
+            "Could not copy bindings from '{}' to '{}'. Did the build fail?",
             bindgen_source_file.display(),
+            bindgen_out_file.display(),
         )
     });
 
     println!("cargo:rerun-if-changed={}", bindgen_source_file.display());
-
-    let prefix_source = match env::var("BORINGSSL_PREFIX") {
-        Ok(prefix) => std::fs::read_to_string(&prefix_inc_source_file)
-            .unwrap_or_else(|_| {
-                panic!(
-                    "Could not read prefixing data from '{}'",
-                    prefix_inc_source_file.display(),
-                )
-            })
-            .replace("${BORINGSSL_PREFIX}", prefix.as_str()),
-        Err(env::VarError::NotPresent) => "".to_string(),
-        Err(e) => panic!("failed to read BORINGSSL_PREFIX variable: {}", e),
-    };
-
-    std::fs::write(
-        &bindgen_out_file,
-        format!("{}{}", bindgen_source, prefix_source),
-    )
-    .unwrap_or_else(|_| {
-        panic!(
-            "Could not write bindings to '{}'",
-            bindgen_out_file.display()
-        )
-    });
-
-    println!(
-        "cargo:rerun-if-changed={}",
-        prefix_inc_source_file.display()
-    );
-    println!("cargo:rerun-if-env-changed=BORINGSSL_PREFIX");
 }
