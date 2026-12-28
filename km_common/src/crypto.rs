@@ -3,10 +3,19 @@ pub mod secret_box;
 use crate::crypto::secret_box::SecretBox;
 use clear_on_drop::clear_stack_on_return;
 
+mod evp_kem;
 mod x25519;
 pub use x25519::{X25519PrivateKey, X25519PublicKey};
 
-const CLEAR_STACK_PAGES: usize = 2;
+// Stack pages (4096 B each) scrubbed on return from cryptographic operations.
+// Peak X-Wing stack depths with BoringSSL 0.20261208.0 (x86_64 release), measured at
+// runtime by filling the unused stack with a pattern and finding the deepest byte touched:
+// - keygen:    9.7 KiB
+// - decap:     14.7 KiB
+// - hpke_open: 14.9 KiB
+// - hpke_seal: 17.0 KiB
+// 6 pages (24 KiB) covers all of these with ~7 KiB headroom. Re-measure when bumping BoringSSL.
+const CLEAR_STACK_PAGES: usize = 6;
 
 /// A trait for public keys with algorithm-specific implementations.
 pub(crate) trait PublicKeyOps: Send + Sync {
