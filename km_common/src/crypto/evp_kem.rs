@@ -4,10 +4,6 @@
 //! needs standalone KEM decapsulation for the proxy-facing hop. All `unsafe`
 //! calls into `bssl_sys` are isolated to this module.
 
-// TODO: Remove the `allow(dead_code)` attributes in this file once `crypto/xwing.rs`
-// calls `evp_kem` from production code.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::crypto::Status;
 use crate::crypto::secret_box::SecretBox;
 

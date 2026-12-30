@@ -136,9 +136,14 @@ impl KeyRegistry {
 }
 
 impl KeyRecord {
-    /// Returns the private key material.
-    pub fn get_private_key(&self) -> crypto::PrivateKey {
-        crypto::PrivateKey::from(self.private_key.get_secret())
+    /// Returns the private key material reconstructed for the key's KEM algorithm.
+    pub fn get_private_key(&self) -> Result<crypto::PrivateKey, crate::Status> {
+        let algo = match &self.meta.spec {
+            KeySpec::KemWithBindingPub { algo, .. } | KeySpec::Binding { algo, .. } => algo,
+        };
+        let kem =
+            KemAlgorithm::try_from(algo.kem).map_err(|_| crate::Status::UnsupportedAlgorithm)?;
+        crypto::PrivateKey::from_secret(kem, self.private_key.get_secret())
     }
 
     /// Creates a new long-term Binding key.
@@ -263,7 +268,9 @@ mod tests {
             kdf: KdfAlgorithm::HkdfSha256 as i32,
             aead: AeadAlgorithm::Aes256Gcm as i32,
         };
-        let binding_pubkey = PublicKey::try_from([42u8; 32].to_vec()).unwrap();
+        let binding_pubkey =
+            PublicKey::from_bytes(KemAlgorithm::DhkemX25519HkdfSha256, [42u8; 32].to_vec())
+                .unwrap();
         let expiry = Duration::from_secs(3600);
 
         let result = KeyRecord::create_bound_kem_key(algo.clone(), binding_pubkey.clone(), expiry);
@@ -282,6 +289,60 @@ mod tests {
             assert_eq!(bpk, binding_pubkey);
         } else {
             panic!("Unexpected KeySpec variant");
+        }
+    }
+
+    #[test]
+    fn test_get_private_key_uses_record_algorithm() {
+        // Both algorithms store 32-byte secrets, so only the spec can tell them apart. Records are
+        // built directly because X-Wing keys cannot be created through `KeyRecord` yet.
+        for kem in [
+            KemAlgorithm::DhkemX25519HkdfSha256,
+            KemAlgorithm::Mlkem768X25519,
+        ] {
+            let algo = HpkeAlgorithm {
+                kem: kem as i32,
+                kdf: KdfAlgorithm::HkdfSha256 as i32,
+                aead: AeadAlgorithm::Aes256Gcm as i32,
+            };
+            let (public_key, _) = crypto::generate_keypair(kem).unwrap();
+            let specs = [
+                KeySpec::Binding {
+                    algo: algo.clone(),
+                    binding_public_key: public_key.clone(),
+                },
+                KeySpec::KemWithBindingPub {
+                    algo,
+                    kem_public_key: public_key.clone(),
+                    binding_public_key: public_key,
+                },
+            ];
+            for spec in specs {
+                let (public_key, private_key) = crypto::generate_keypair(kem).unwrap();
+                let now = Instant::now();
+                let record = KeyRecord {
+                    meta: KeyMetadata {
+                        id: Uuid::new_v4(),
+                        created_at: now,
+                        delete_after: now + Duration::from_secs(60),
+                        spec,
+                    },
+                    private_key: Vault::new(secret_box::SecretBox::from(private_key)).unwrap(),
+                };
+
+                let restored = record.get_private_key().expect("get_private_key failed");
+                match kem {
+                    KemAlgorithm::Mlkem768X25519 => {
+                        assert!(matches!(restored, crypto::PrivateKey::XWing(_)))
+                    }
+                    _ => assert!(matches!(restored, crypto::PrivateKey::X25519(_))),
+                }
+
+                // The restored key must actually work with its public key.
+                let (sent, enc) = crypto::encap(&public_key).unwrap();
+                let received = crypto::decaps(&restored, &enc).unwrap();
+                assert_eq!(received.as_slice(), sent.as_slice());
+            }
         }
     }
 
@@ -389,7 +450,9 @@ mod tests {
         };
 
         // Create keys that expire in 2 seconds (reaper test interval is 1s in test)
-        let binding_pubkey = PublicKey::try_from([42u8; 32].to_vec()).unwrap();
+        let binding_pubkey =
+            PublicKey::from_bytes(KemAlgorithm::DhkemX25519HkdfSha256, [42u8; 32].to_vec())
+                .unwrap();
         let expiry = Duration::from_secs(4);
         let kem_record =
             KeyRecord::create_bound_kem_key(algo.clone(), binding_pubkey.clone(), expiry)
