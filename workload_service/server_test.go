@@ -1306,13 +1306,16 @@ func TestHandleDecapsUnsupportedAlgorithm(t *testing.T) {
 	bindingUUID := uuid.New()
 	srv := newDecapsTestServer(t, kemUUID, bindingUUID, &mockKeyProtectionService{}, &mockWorkloadService{})
 
-	body := decapsRequestBody(kemUUID, keymanager.KemAlgorithm(999), []byte("enc-key"))
+	body := decapsRequestBody(kemUUID, keymanager.KemAlgorithm_KEM_ALGORITHM_MLKEM768_X25519, []byte("enc-key"))
 	req := httptest.NewRequest(http.MethodPost, "/v1/keys:decap", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(w, req)
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "unsupported ciphertext algorithm") {
+		t.Fatalf("expected body to contain %q, got %q", "unsupported ciphertext algorithm", w.Body.String())
 	}
 }
 
