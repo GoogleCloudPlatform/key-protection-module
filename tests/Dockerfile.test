@@ -58,10 +58,13 @@ COPY . .
 # Generate FFI headers and build Rust in debug mode for faster tests
 RUN ./generate_ffi_headers.sh
 
-# Build without cache mount for target to ensure artifacts persist for the ENTRYPOINT
-RUN --mount=type=cache,target=/root/.cargo/registry \
-    --mount=type=cache,target=/root/.cargo/git \
-    cargo build --locked --workspace && \
+# Pre-fetch Rust crates and Go modules without cache mounts so offline test VMs
+# (--no-address) can run cargo test and go test without internet egress.
+RUN cargo fetch --locked && go mod download
+
+# Build without cache mount for target to ensure artifacts and test binaries persist for the ENTRYPOINT
+RUN cargo build --locked --workspace && \
+    cargo test --locked --workspace --no-run && \
     CGO_ENABLED=1 go build -o /app/agent ./cmd/agent
 
 # Set up Python virtual environment with dependencies pre-cached

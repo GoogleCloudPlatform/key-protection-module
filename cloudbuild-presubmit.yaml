@@ -1,0 +1,276 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Presubmit pipeline for pull requests. PR code is untrusted, so test VMs have no
+# external IP and a minimal service account; the subnet requires Private Google
+# Access to pull images. Keep test steps in sync with cloudbuild.yaml.
+
+substitutions:
+  # Logical defaults for image naming
+  _IMAGE_NAME: 'key-protection-module'
+  _IMAGE_NAME_TEST: 'kpm-test-workload'
+  # Subnet for test VMs (must have Private Google Access); override for custom or Shared VPC subnets.
+  _SUBNET: 'default'
+  # Required: must be set by a regional presubmit Cloud Build trigger (LOCATION is also the Artifact Registry region).
+  _REPO_NAME: ''
+  _ZONE: ''
+  _VM_SERVICE_ACCOUNT: ''
+
+steps:
+  # Fetch git submodules
+  - name: 'gcr.io/cloud-builders/git'
+    id: FetchSubmodules
+    args: ['submodule', 'update', '--init', '--recursive']
+
+  # Build the production container image
+  - name: 'gcr.io/cloud-builders/docker'
+    id: BuildAgentImage
+    waitFor: ['FetchSubmodules']
+    args:
+      - 'build'
+      - '-t'
+      - '${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME}:${BUILD_ID}'
+      - '.'
+    env:
+      - 'DOCKER_BUILDKIT=1'
+
+  # Build the test workload image
+  - name: 'gcr.io/cloud-builders/docker'
+    id: BuildTestImage
+    waitFor: ['FetchSubmodules']
+    args:
+      - 'build'
+      - '-f'
+      - 'tests/Dockerfile.test'
+      - '-t'
+      - '${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID}'
+      - '.'
+    env:
+      - 'DOCKER_BUILDKIT=1'
+
+  # Fast validation: Containerized socket check for the production image before pushing or creating VMs
+  - name: 'gcr.io/cloud-builders/docker'
+    id: FinalSocketCheck
+    waitFor: ['BuildAgentImage', 'BuildTestImage']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        trap 'docker logs agent-verify || true; docker rm -f agent-verify || true' EXIT
+
+        mkdir -p /workspace/socket
+        docker run -d --name agent-verify \
+          -v /workspace/socket:/run/container_launcher \
+          "${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME}:${BUILD_ID}"
+
+        # Wait for socket
+        timeout 30s bash -c 'until [ -S /workspace/socket/kmaserver.sock ]; do sleep 1; done'
+
+        # Basic API probe (plain grep avoids SIGPIPE under pipefail)
+        docker run --rm \
+          -v /workspace/socket:/socket \
+          --entrypoint curl \
+          "${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID}" \
+          -sS --unix-socket /socket/kmaserver.sock http://localhost/v1/capabilities \
+          | grep "KEM_ALGORITHM_DHKEM_X25519_HKDF_SHA256"
+
+  # Push both images to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    id: PushImages
+    waitFor: ['FinalSocketCheck']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        docker push "${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME}:${BUILD_ID}"
+        docker push "${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID}"
+
+  # Create a GCE VM for the Rust and Go tests (test image default entrypoint)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: CreateTestVM
+    waitFor: ['PushImages']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-test-vm-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        gcloud compute instances create "$${VM_NAME}" \
+          --zone="$${ZONE}" \
+          --machine-type=e2-standard-4 \
+          --boot-disk-size=50GB \
+          --image-family=cos-stable \
+          --image-project=cos-cloud \
+          --maintenance-policy=TERMINATE \
+          --provisioning-model=SPOT \
+          --max-run-duration=30m \
+          --instance-termination-action=DELETE \
+          --subnet="${_SUBNET}" \
+          --no-address \
+          --service-account="${_VM_SERVICE_ACCOUNT}" \
+          --scopes=https://www.googleapis.com/auth/devstorage.read_only \
+          --metadata-from-file=startup-script=scripts/vm-test-startup.sh \
+          --metadata="location=${LOCATION},test_image=${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID}"
+
+  # Monitor Rust and Go tests and cleanup
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: MonitorEmulatedVMProtectionTests
+    waitFor: ['CreateTestVM']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-test-vm-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        # Ensure cleanup on exit
+        trap 'echo "Cleaning up VM..."; gcloud compute instances delete "$${VM_NAME}" --zone="$${ZONE}" --quiet || true' EXIT
+        ./scripts/vm-test-monitor.sh "$${VM_NAME}" "$${ZONE}"
+
+  # Create KPS VM for gRPC API end-to-end test
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: CreateKpsGrpcApiVM
+    waitFor: ['PushImages']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-grpc-api-kps-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        gcloud compute instances create "$${VM_NAME}" \
+          --zone="$${ZONE}" \
+          --machine-type=e2-medium \
+          --boot-disk-size=20GB \
+          --image-family=cos-stable \
+          --image-project=cos-cloud \
+          --maintenance-policy=TERMINATE \
+          --provisioning-model=SPOT \
+          --max-run-duration=30m \
+          --instance-termination-action=DELETE \
+          --subnet="${_SUBNET}" \
+          --no-address \
+          --service-account="${_VM_SERVICE_ACCOUNT}" \
+          --scopes=https://www.googleapis.com/auth/devstorage.read_only \
+          --metadata-from-file=startup-script=scripts/vm-test-startup.sh \
+          --metadata="location=${LOCATION},image=${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME}:${BUILD_ID},docker_env=KEY_PROTECTION_MECHANISM=KEY_PROTECTION_VM SERVICE_ROLE=SERVICE_ROLE_KPS,docker_args=-p 50050:50050"
+
+        # Save internal IP for the test VM step
+        gcloud compute instances describe "$${VM_NAME}" \
+          --zone="$${ZONE}" \
+          --format='get(networkInterfaces[0].networkIP)' > /workspace/grpc_api_kps_ip.txt
+        echo "gRPC API KPS VM IP: $(cat /workspace/grpc_api_kps_ip.txt)"
+
+  # Create gRPC API test VM (runs the WSD agent + drives endpoints against remote KPS)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: CreateGrpcApiTestVM
+    waitFor: ['CreateKpsGrpcApiVM']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-grpc-api-test-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        KPS_IP=$(cat /workspace/grpc_api_kps_ip.txt)
+        gcloud compute instances create "$${VM_NAME}" \
+          --zone="$${ZONE}" \
+          --machine-type=e2-standard-4 \
+          --boot-disk-size=50GB \
+          --image-family=cos-stable \
+          --image-project=cos-cloud \
+          --maintenance-policy=TERMINATE \
+          --provisioning-model=SPOT \
+          --max-run-duration=30m \
+          --instance-termination-action=DELETE \
+          --subnet="${_SUBNET}" \
+          --no-address \
+          --service-account="${_VM_SERVICE_ACCOUNT}" \
+          --scopes=https://www.googleapis.com/auth/devstorage.read_only \
+          --metadata-from-file=startup-script=scripts/vm-test-startup.sh \
+          --metadata="location=${LOCATION},test_image=${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID},docker_env=KPS_IP=$${KPS_IP},test_command=bash /app/tests/run_grpc_wsd_e2e.sh"
+
+  # Monitor gRPC API tests and cleanup both VMs
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: MonitorVMProtectionTests
+    waitFor: ['CreateGrpcApiTestVM']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        KPS_VM="kpm-grpc-api-kps-${BUILD_ID}"
+        WSD_VM="kpm-grpc-api-test-${BUILD_ID}"
+        ZONE="${_ZONE}"
+
+        # Ensure cleanup on exit
+        trap 'echo "Cleaning up VMs..."; gcloud compute instances delete "$${KPS_VM}" "$${WSD_VM}" --zone="$${ZONE}" --quiet || true' EXIT
+
+        if ! ./scripts/vm-test-monitor.sh "$${WSD_VM}" "$${ZONE}"; then
+          echo "--- KPS VM SERIAL LOGS START ---"
+          gcloud compute instances get-serial-port-output "$${KPS_VM}" --zone="$${ZONE}" || true
+          echo "--- KPS VM SERIAL LOGS END ---"
+          exit 1
+        fi
+
+  # Create a GCE VM for schema contract tests (reusing the test image with custom command)
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: CreateSchemaTestVM
+    waitFor: ['PushImages']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-schema-test-vm-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        gcloud compute instances create "$${VM_NAME}" \
+          --zone="$${ZONE}" \
+          --machine-type=e2-standard-4 \
+          --boot-disk-size=50GB \
+          --image-family=cos-stable \
+          --image-project=cos-cloud \
+          --maintenance-policy=TERMINATE \
+          --provisioning-model=SPOT \
+          --max-run-duration=30m \
+          --instance-termination-action=DELETE \
+          --subnet="${_SUBNET}" \
+          --no-address \
+          --service-account="${_VM_SERVICE_ACCOUNT}" \
+          --scopes=https://www.googleapis.com/auth/devstorage.read_only \
+          --metadata-from-file=startup-script=scripts/vm-test-startup.sh \
+          --metadata="location=${LOCATION},test_image=${LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/${_IMAGE_NAME_TEST}:${BUILD_ID},test_command=bash /app/tests/run_schema_tests.sh"
+
+  # Monitor schema tests and cleanup
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
+    id: MonitorSchemaVMTests
+    waitFor: ['CreateSchemaTestVM']
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - |
+        set -euo pipefail
+        VM_NAME="kpm-schema-test-vm-${BUILD_ID}"
+        ZONE="${_ZONE}"
+        # Ensure cleanup on exit
+        trap 'echo "Cleaning up VM..."; gcloud compute instances delete "$${VM_NAME}" --zone="$${ZONE}" --quiet || true' EXIT
+        ./scripts/vm-test-monitor.sh "$${VM_NAME}" "$${ZONE}"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  # Use a larger machine from the standard pool for intensive Rust compilation
+  machineType: 'E2_HIGHCPU_32'
