@@ -10,6 +10,7 @@
 
 use crate::crypto::Status;
 use crate::crypto::secret_box::SecretBox;
+use std::ptr::NonNull;
 
 pub(crate) const XWING_PUBLIC_KEY_LEN: usize = 1216;
 pub(crate) const XWING_CIPHERTEXT_LEN: usize = 1120;
@@ -23,7 +24,10 @@ const XWING_ENTROPY_LEN: usize = 64;
 ///
 /// Frees the key immediately on drop, allowing BoringSSL to wipe the
 /// expanded X-Wing key material from memory.
-struct EvpPkey(*mut bssl_sys::EVP_PKEY);
+///
+/// # Safety invariant
+/// `self.0` is a uniquely owned, non-null, BoringSSL-allocated X-Wing `EVP_PKEY`.
+struct EvpPkey(NonNull<bssl_sys::EVP_PKEY>);
 
 impl EvpPkey {
     fn from_private_seed(seed: &[u8]) -> Result<Self, Status> {
@@ -39,10 +43,7 @@ impl EvpPkey {
                 seed.len(),
             )
         };
-        if pkey.is_null() {
-            return Err(Status::CryptoError);
-        }
-        Ok(Self(pkey))
+        NonNull::new(pkey).map(Self).ok_or(Status::CryptoError)
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -59,10 +60,7 @@ impl EvpPkey {
                 public_key.len(),
             )
         };
-        if pkey.is_null() {
-            return Err(Status::InvalidKey);
-        }
-        Ok(Self(pkey))
+        NonNull::new(pkey).map(Self).ok_or(Status::InvalidKey)
     }
 
     #[cfg(test)]
@@ -71,7 +69,7 @@ impl EvpPkey {
         let mut out_len = out.len();
         // SAFETY: `self.0` is a valid `EVP_PKEY`, and `out` has capacity `out_len`.
         let rc = unsafe {
-            bssl_sys::EVP_PKEY_get_raw_public_key(self.0, out.as_mut_ptr(), &mut out_len)
+            bssl_sys::EVP_PKEY_get_raw_public_key(self.0.as_ptr(), out.as_mut_ptr(), &mut out_len)
         };
         if rc != 1 || out_len != XWING_PUBLIC_KEY_LEN {
             return Err(Status::CryptoError);
@@ -84,7 +82,7 @@ impl Drop for EvpPkey {
     fn drop(&mut self) {
         // SAFETY: `self.0` was allocated by BoringSSL and is exclusively owned by `self`.
         unsafe {
-            bssl_sys::EVP_PKEY_free(self.0);
+            bssl_sys::EVP_PKEY_free(self.0.as_ptr());
         }
     }
 }
@@ -96,6 +94,7 @@ pub(super) fn decap(seed: &[u8], ciphertext: &[u8]) -> Result<SecretBox, Status>
     }
     let pkey = EvpPkey::from_private_seed(seed)?;
     let mut shared_secret = SecretBox::new(vec![0u8; XWING_SHARED_SECRET_LEN]);
+    let secret = shared_secret.as_mut_slice();
 
     // SAFETY: `EVP_kem_xwing()` returns a static `EVP_KEM` pointer.
     // Buffer lengths match `EVP_KEM_secret_len` (32) and `EVP_KEM_ciphertext_len` (1120),
@@ -103,11 +102,11 @@ pub(super) fn decap(seed: &[u8], ciphertext: &[u8]) -> Result<SecretBox, Status>
     let rc = unsafe {
         bssl_sys::EVP_KEM_decap(
             bssl_sys::EVP_kem_xwing(),
-            shared_secret.as_mut_slice().as_mut_ptr(),
-            XWING_SHARED_SECRET_LEN,
+            secret.as_mut_ptr(),
+            secret.len(),
             ciphertext.as_ptr(),
             ciphertext.len(),
-            pkey.0,
+            pkey.0.as_ptr(),
         )
     };
     if rc != 1 {
@@ -122,6 +121,7 @@ pub(super) fn encap(public_key: &[u8]) -> Result<(SecretBox, Vec<u8>), Status> {
     let peer_key = EvpPkey::from_raw_public_key(public_key)?;
     let mut ciphertext = vec![0u8; XWING_CIPHERTEXT_LEN];
     let mut shared_secret = SecretBox::new(vec![0u8; XWING_SHARED_SECRET_LEN]);
+    let secret = shared_secret.as_mut_slice();
 
     // SAFETY: `EVP_kem_xwing()` returns a static `EVP_KEM` pointer.
     // Output buffer lengths match `EVP_KEM_ciphertext_len` (1120) and `EVP_KEM_secret_len` (32),
@@ -131,9 +131,9 @@ pub(super) fn encap(public_key: &[u8]) -> Result<(SecretBox, Vec<u8>), Status> {
             bssl_sys::EVP_kem_xwing(),
             ciphertext.as_mut_ptr(),
             ciphertext.len(),
-            shared_secret.as_mut_slice().as_mut_ptr(),
-            XWING_SHARED_SECRET_LEN,
-            peer_key.0,
+            secret.as_mut_ptr(),
+            secret.len(),
+            peer_key.0.as_ptr(),
         )
     };
     if rc != 1 {
@@ -151,6 +151,7 @@ fn encap_with_entropy(public_key: &[u8], entropy: &[u8]) -> Result<(SecretBox, V
     let peer_key = EvpPkey::from_raw_public_key(public_key)?;
     let mut ciphertext = vec![0u8; XWING_CIPHERTEXT_LEN];
     let mut shared_secret = SecretBox::new(vec![0u8; XWING_SHARED_SECRET_LEN]);
+    let secret = shared_secret.as_mut_slice();
 
     // SAFETY: Buffer lengths match BoringSSL's X-Wing ciphertext, secret, and test-entropy sizes.
     let rc = unsafe {
@@ -158,9 +159,9 @@ fn encap_with_entropy(public_key: &[u8], entropy: &[u8]) -> Result<(SecretBox, V
             bssl_sys::EVP_kem_xwing(),
             ciphertext.as_mut_ptr(),
             ciphertext.len(),
-            shared_secret.as_mut_slice().as_mut_ptr(),
-            XWING_SHARED_SECRET_LEN,
-            peer_key.0,
+            secret.as_mut_ptr(),
+            secret.len(),
+            peer_key.0.as_ptr(),
             entropy.as_ptr(),
             entropy.len(),
         )
@@ -190,7 +191,10 @@ mod tests {
             let kem = bssl_sys::EVP_kem_xwing();
             assert_eq!(bssl_sys::EVP_KEM_ciphertext_len(kem), XWING_CIPHERTEXT_LEN);
             assert_eq!(bssl_sys::EVP_KEM_secret_len(kem), XWING_SHARED_SECRET_LEN);
-            assert_eq!(bssl_sys::EVP_KEM_entropy_len_for_testing(kem), 64);
+            assert_eq!(
+                bssl_sys::EVP_KEM_entropy_len_for_testing(kem),
+                XWING_ENTROPY_LEN
+            );
         }
     }
 
@@ -338,7 +342,8 @@ mod tests {
             Err(Status::DecapsulationFailure)
         ));
 
-        // Malformed public key -> InvalidKey.
+        // Wrong-length and malformed public keys -> InvalidKey.
+        assert!(matches!(encap(&[0u8; 32]), Err(Status::InvalidKey)));
         assert!(matches!(
             encap(&[0xFFu8; XWING_PUBLIC_KEY_LEN]),
             Err(Status::InvalidKey)
