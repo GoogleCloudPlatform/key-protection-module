@@ -91,8 +91,10 @@ pub unsafe extern "C" fn key_manager_generate_kem_keypair(
         let out_uuid = unsafe { slice::from_raw_parts_mut(out_uuid, 16) };
         let out_pubkey = unsafe { slice::from_raw_parts_mut(out_pubkey, out_pubkey_len) };
 
-        let binding_pubkey = PublicKey::try_from(binding_pubkey_slice.to_vec())?;
         let algo = HpkeAlgorithm::decode(algo_slice).map_err(|_| Status::InvalidArgument)?;
+        let kem = km_common::proto::KemAlgorithm::try_from(algo.kem)
+            .map_err(|_| Status::UnsupportedAlgorithm)?;
+        let binding_pubkey = PublicKey::from_bytes(kem, binding_pubkey_slice.to_vec())?;
 
         // Call Safe Internal Function
         let (id, pubkey) = generate_kem_keypair_internal(algo, binding_pubkey, expiry_secs)?;
@@ -157,7 +159,7 @@ fn decap_and_seal_internal(
         Err(Status::InternalError)? // Invalid key type
     };
 
-    let priv_key = key_record.get_private_key();
+    let priv_key = key_record.get_private_key()?;
 
     // Decapsulate
     let shared_secret = km_common::crypto::decaps(&priv_key, encapsulated_key)?;
@@ -487,7 +489,11 @@ mod tests {
 
         let result = generate_kem_keypair_internal(
             algo,
-            PublicKey::try_from(binding_pubkey.to_vec()).unwrap(),
+            PublicKey::from_bytes(
+                km_common::proto::KemAlgorithm::DhkemX25519HkdfSha256,
+                binding_pubkey.to_vec(),
+            )
+            .unwrap(),
             3600,
         );
         assert!(result.is_ok());
@@ -871,7 +877,11 @@ mod tests {
         // 3. Generate a "client" ciphertext/encapsulation targeting KEM key.
         let aad = b"test_aad";
         // We use `encap` to act as the client to generate a valid encapsulation
-        let pub_key_obj = PublicKey::try_from(kem_pubkey_bytes.to_vec()).unwrap();
+        let pub_key_obj = PublicKey::from_bytes(
+            km_common::proto::KemAlgorithm::DhkemX25519HkdfSha256,
+            kem_pubkey_bytes.to_vec(),
+        )
+        .unwrap();
         let (client_shared_secret, client_enc) = km_common::crypto::encap(&pub_key_obj).unwrap();
 
         // Call `decap_and_seal`.
@@ -1049,7 +1059,11 @@ mod tests {
         let _cleanup = KeyCleanup(Uuid::from_bytes(uuid_bytes));
 
         // 3. Generate valid client encapsulation
-        let pub_key_obj = PublicKey::try_from(kem_pubkey_bytes.to_vec()).unwrap();
+        let pub_key_obj = PublicKey::from_bytes(
+            km_common::proto::KemAlgorithm::DhkemX25519HkdfSha256,
+            kem_pubkey_bytes.to_vec(),
+        )
+        .unwrap();
         let pt = km_common::crypto::secret_box::SecretBox::new(b"secret".to_vec());
         let (client_enc, _) = km_common::crypto::hpke_seal(&pub_key_obj, &pt, b"", &algo).unwrap();
 
@@ -1222,5 +1236,37 @@ mod tests {
             )
         };
         assert_eq!(result, Status::InvalidArgument.into());
+    }
+
+    #[test]
+    fn test_generate_kem_keypair_ffi_unsupported_kem() {
+        let binding_pubkey = [42u8; 32];
+        // Unspecified (0) and a value not defined in the proto.
+        for kem in [0, 999] {
+            let algo_bytes = HpkeAlgorithm {
+                kem,
+                kdf: km_common::proto::KdfAlgorithm::HkdfSha256 as i32,
+                aead: km_common::proto::AeadAlgorithm::Aes256Gcm as i32,
+            }
+            .encode_to_vec();
+            let mut uuid_bytes = [0u8; 16];
+            let mut pubkey_bytes = [0u8; 32];
+
+            let status = unsafe {
+                key_manager_generate_kem_keypair(
+                    algo_bytes.as_ptr(),
+                    algo_bytes.len(),
+                    binding_pubkey.as_ptr(),
+                    binding_pubkey.len(),
+                    3600,
+                    uuid_bytes.as_mut_ptr(),
+                    pubkey_bytes.as_mut_ptr(),
+                    pubkey_bytes.len(),
+                )
+            };
+
+            assert_eq!(status, Status::UnsupportedAlgorithm);
+            assert_eq!(uuid_bytes, [0u8; 16]);
+        }
     }
 }

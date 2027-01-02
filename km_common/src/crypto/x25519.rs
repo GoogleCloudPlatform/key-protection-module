@@ -63,6 +63,7 @@ impl PublicKeyOps for X25519PublicKey {
                 );
                 (sk_e.to_public().to_vec(), sk.0.as_slice().to_vec())
             }
+            Some(PrivateKey::XWing(_)) => return Err(Status::InvalidArgument),
             None => hpke::Kem::X25519HkdfSha256.generate_keypair(),
         };
 

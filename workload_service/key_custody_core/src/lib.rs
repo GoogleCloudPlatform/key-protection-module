@@ -148,7 +148,7 @@ fn open_internal(
         _ => return Err(Status::InternalError),
     };
 
-    let priv_key = record.get_private_key();
+    let priv_key = record.get_private_key()?;
     km_common::crypto::hpke_open(&priv_key, enc, ciphertext, aad, algo)
 }
 
@@ -599,7 +599,11 @@ mod tests {
         // 2. Encrypt something for this key
         const PT: &[u8] = b"secret message";
         const AAD: &[u8] = b"test aad";
-        let pub_key = PublicKey::try_from(pubkey_bytes.to_vec()).unwrap();
+        let pub_key = PublicKey::from_bytes(
+            km_common::proto::KemAlgorithm::DhkemX25519HkdfSha256,
+            pubkey_bytes.to_vec(),
+        )
+        .unwrap();
         let pt_box = km_common::crypto::secret_box::SecretBox::new(PT.to_vec());
         let (enc, ct) = km_common::crypto::hpke_seal(&pub_key, &pt_box, AAD, &algo).unwrap();
 
@@ -674,7 +678,11 @@ mod tests {
         let _cleanup = KeyCleanup(Uuid::from_bytes(uuid_bytes));
 
         let pt = b"secret message";
-        let pub_key = PublicKey::try_from(pubkey_bytes.to_vec()).unwrap();
+        let pub_key = PublicKey::from_bytes(
+            km_common::proto::KemAlgorithm::DhkemX25519HkdfSha256,
+            pubkey_bytes.to_vec(),
+        )
+        .unwrap();
         let pt_box = km_common::crypto::secret_box::SecretBox::new(pt.to_vec());
         let (enc, ct) = km_common::crypto::hpke_seal(&pub_key, &pt_box, b"", &algo).unwrap();
 

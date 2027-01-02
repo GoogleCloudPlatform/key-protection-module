@@ -35,8 +35,26 @@ fn private_key_types_are_redacted_for_debug_and_display() {
         .expect("X25519 key generation should succeed");
     assert_redacted(&private_key);
 
-    let PrivateKey::X25519(x25519_private_key) = private_key;
+    let PrivateKey::X25519(x25519_private_key) = private_key else {
+        panic!("expected X25519 private key");
+    };
     assert_redacted(&x25519_private_key);
+
+    let (_, xwing_private_key) = generate_keypair(KemAlgorithm::Mlkem768X25519)
+        .expect("X-Wing key generation should succeed");
+    assert_redacted(&xwing_private_key);
+
+    let PrivateKey::XWing(xwing_inner) = xwing_private_key else {
+        panic!("expected X-Wing private key");
+    };
+    assert_redacted(&xwing_inner);
+
+    let sentinel_xwing = PrivateKey::from_secret(
+        KemAlgorithm::Mlkem768X25519,
+        SecretBox::new(b"xwing-private-key-sentinel-bytes".to_vec()),
+    )
+    .expect("X-Wing PrivateKey::from_secret should succeed");
+    assert_redacted(&sentinel_xwing);
 }
 
 #[test]
